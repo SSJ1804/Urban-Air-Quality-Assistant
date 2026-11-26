@@ -2,22 +2,38 @@ import { z } from 'zod';
 
 const safeCityRegex = /^[\p{L}\p{N}\s,.'-]{2,80}$/u;
 
+/**
+ * Strips non-printable ASCII control characters (preserving tabs/newlines where allowed)
+ * to defend against control-character injection and log/prompt spoofing.
+ */
+export function sanitizeUserText(value: string): string {
+  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+}
+
 export const cityQuerySchema = z.object({
   city: z
     .string()
-    .trim()
-    .min(2, 'Please enter a city name with at least 2 characters.')
-    .max(80, 'City name must be 80 characters or fewer.')
-    .regex(safeCityRegex, 'City name contains unsupported characters.'),
+    .transform((v) => sanitizeUserText(v).replace(/\s+/g, ' '))
+    .pipe(
+      z
+        .string()
+        .min(2, 'Please enter a city name with at least 2 characters.')
+        .max(80, 'City name must be 80 characters or fewer.')
+        .regex(safeCityRegex, 'City name contains unsupported characters.')
+    ),
 });
 
 export const familyProfileSchema = z.object({
   city: z
     .string()
-    .trim()
-    .min(2)
-    .max(80)
-    .regex(safeCityRegex, 'City name contains unsupported characters.'),
+    .transform((v) => sanitizeUserText(v).replace(/\s+/g, ' '))
+    .pipe(
+      z
+        .string()
+        .min(2)
+        .max(80)
+        .regex(safeCityRegex, 'City name contains unsupported characters.')
+    ),
   householdSize: z.number().int().min(1).max(20),
   sensitivities: z
     .array(z.enum(['children', 'seniors', 'respiratory', 'outdoor_workers']))
@@ -72,10 +88,14 @@ export const planRequestSchema = z.object({
 export const smogBriefRequestSchema = z.object({
   city: z
     .string()
-    .trim()
-    .min(2)
-    .max(80)
-    .regex(safeCityRegex, 'City name contains unsupported characters.'),
+    .transform((v) => sanitizeUserText(v).replace(/\s+/g, ' '))
+    .pipe(
+      z
+        .string()
+        .min(2)
+        .max(80)
+        .regex(safeCityRegex, 'City name contains unsupported characters.')
+    ),
   sensitivities: z
     .array(z.enum(['children', 'seniors', 'respiratory', 'outdoor_workers']))
     .max(4)
@@ -84,19 +104,30 @@ export const smogBriefRequestSchema = z.object({
   forceRefresh: z.boolean().optional(),
 });
 
+export const advisorResponseStyleSchema = z
+  .enum(['family_simple', 'detailed', 'community_notice'])
+  .default('family_simple');
+
+export type AdvisorResponseStyle = z.infer<typeof advisorResponseStyleSchema>;
+
 export const chatRequestSchema = z.object({
   profile: familyProfileSchema,
   airQuality: airQualitySummarySchema,
+  responseStyle: advisorResponseStyleSchema,
   message: z
     .string()
-    .trim()
-    .min(2, 'Please type a question or scenario.')
-    .max(1200, 'Messages must be 1,200 characters or fewer.'),
+    .transform(sanitizeUserText)
+    .pipe(
+      z
+        .string()
+        .min(2, 'Please type a question or scenario.')
+        .max(1200, 'Messages must be 1,200 characters or fewer.')
+    ),
   history: z
     .array(
       z.object({
         role: z.enum(['user', 'model']),
-        text: z.string().max(3000),
+        text: z.string().transform(sanitizeUserText).pipe(z.string().max(3000)),
       })
     )
     .max(16)

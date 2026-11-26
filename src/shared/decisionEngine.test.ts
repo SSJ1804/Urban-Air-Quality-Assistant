@@ -117,4 +117,26 @@ describe('evaluateHouseholdDecisions', () => {
     );
     expect(singleHousehold.find((d) => d.id === 'community')?.targetTab).toBe('impact');
   });
+
+  it('flags open-air two-wheeler commutes during severe smog with sealed-transit guidance', () => {
+    const decisions = evaluateHouseholdDecisions(
+      makeProfile({ commuteMode: 'two_wheeler', sensitivities: [] }),
+      makeAirQuality({ usAqi: 185 })
+    );
+    const commute = decisions.find((d) => d.id === 'commute');
+    expect(commute?.severity).toBe('Action Required');
+    expect(commute?.verdict).toMatch(/open-air|sealed transit/i);
+  });
+
+  it('tailors neighborhood RWA prompts around leaf/waste burning and generator anti-idling notices', () => {
+    const decisions = evaluateHouseholdDecisions(
+      makeProfile({ communityRole: 'neighborhood_rwa', heatingFuel: 'oil_kerosene' }),
+      makeAirQuality({ usAqi: 165 })
+    );
+    const community = decisions.find((d) => d.id === 'community');
+    const heating = decisions.find((d) => d.id === 'heating_cooking');
+    expect(community?.targetTab).toBe('assistant');
+    expect(community?.assistantPrompt).toMatch(/resident association|waste burning/i);
+    expect(heating?.severity).toBe('Action Required');
+  });
 });

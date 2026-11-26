@@ -55,27 +55,31 @@ ClearWinter uses a **Hybrid Deterministic + GenAI Architecture** so critical saf
 4. **Sustainable Alternatives & Community Impact (`Impact & Swaps` tab)**:
    - Toggle everyday winter swaps and slide community participation from 1 family to 500 households to visualize collective airshed and climate benefits, paired with location-tailored AI alternatives and neighborhood playbooks.
 5. **Grounded Smog Advisor (`Smog Advisor` tab)**:
-   - Ask follow-up questions or launch 1-click community notice drafts (with 1-click Copy to Clipboard for WhatsApp/email distribution) backed by web citations.
+   - Switch between **Simple Family Guide**, **Detailed Science**, and **Community Notice** response styles to match household literacy or group communication needs.
+   - Ask follow-up questions or launch 1-click school/RWA notice drafts (with 1-click Copy to Clipboard for WhatsApp/email distribution) backed by verified web citations.
 
 ---
 
 ## 5. Evaluation Focus Areas
 
-- **Code Quality**: Modular TypeScript across shared pure domain logic (`src/shared/`), Express backend services (`server/`), and focused React components (`src/components/`), wrapped with a React `ErrorBoundary` and zero TypeScript lint errors (`npm run lint`).
+- **Code Quality**: Clean separation of concerns across shared pure domain logic (`src/shared/`), Express backend services (`server/`), a dedicated workspace orchestration hook (`src/hooks/useClearWinterWorkspace.ts`), and focused React views (`src/components/`), wrapped with a React `ErrorBoundary` and strict zero-error TypeScript (`npm run lint`).
 - **Security**:
   - `GEMINI_API_KEY` stays strictly server-side (`process.env.GEMINI_API_KEY`); never exposed to the browser bundle.
-  - Strict Zod input validation on every API endpoint (`server/validation.ts`) with regex city checks, bounded lengths, 64 KB JSON body cap, and clean JSON error handling for malformed payloads.
-  - Sliding-window per-IP rate limiting (`server/rateLimit.ts`) for general and AI endpoints.
-  - SSRF-safe external calls (hardcoded Open-Meteo HTTPS URLs + `URLSearchParams` + 8-second timeouts).
+  - Strict Zod input validation + non-printable control-character sanitization (`server/validation.ts`), `415 Unsupported Media Type` rejection for non-JSON POST payloads, 64 KB JSON body limit (`413`), and clean JSON error handling for malformed payloads.
+  - Sliding-window per-IP rate limiting (`server/rateLimit.ts`) with standard `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `Retry-After` headers plus stale bucket pruning.
+  - SSRF-safe external calls (hardcoded Open-Meteo HTTPS URLs + `URLSearchParams` + 8-second timeouts) and prompt-injection delimitation on chat inputs.
   - Zero `dangerouslySetInnerHTML` usage; all web grounding URLs are validated via `isSafeHttpUrl` on both server and client to block `javascript:`/`data:` schemes, rendered with `rel="noopener noreferrer"`.
-  - Security headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `x-powered-by` disabled).
+  - Defense-in-depth HTTP headers (`X-Content-Type-Options: nosniff`, `X-Download-Options: noopen`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy`, `Permissions-Policy`, production CSP, and `x-powered-by` disabled) plus graceful `SIGTERM`/`SIGINT` server shutdown.
 - **Efficiency**:
-  - Bounded in-memory LRU TTL caches (`server/cache.ts`) for live air quality (10-minute TTL) and profile-hashed AI plans/briefs (15-minute TTL, with explicit refresh bypass).
-  - Exponential backoff retry logic for transient upstream 429/503 responses and `AbortController` request cancellation on rapid profile switches.
-- **Testing**:
-  - Automated **Vitest** suite (`npm test`) covering environmental math (`src/shared/impactCalculator.test.ts`), contextual decision logic (`src/shared/decisionEngine.test.ts`), validation/caching/rate-limiting (`server/securityAndEfficiency.test.ts`), and live Express HTTP integration & security headers (`server/api.integration.test.ts`).
-- **Accessibility (WCAG 2.1 AA)**:
-  - Skip-to-main-content link, semantic landmarks (`<header>`, `<nav>`, `<aside>`, `<main>`), explicit `<label>` bindings, `aria-live="polite"` status updates, Escape-key and backdrop dialog dismissal, visible `:focus-visible` outlines, `prefers-reduced-motion` support, tabular numerals, and non-color-only severity signaling (text + icons paired with semantic color).
+  - Bounded in-memory LRU TTL caches (`server/cache.ts`) with **single-flight concurrent request coalescing (`getOrLoad`)** so simultaneous requests for the same city or household profile share one upstream call instead of triggering duplicate API requests.
+  - `React.lazy` + `<Suspense>` route-level code splitting for secondary workspace tabs (`Indoor Air Hacks`, `Impact & Swaps`, `Smog Advisor`), HTTP `Cache-Control` policies (`stale-while-revalidate` on air quality, `no-store` on dynamic chat/health), exponential backoff retries for transient 429/503 responses, and `AbortController` cancellation on rapid profile changes.
+- **Testing & Maintainability**:
+  - Automated **Vitest** suite (`npm test`) and unified `npm run check` (`lint && test && build`) covering EPA 2024 PM2.5-to-AQI math & CADR/community calculators (`src/shared/impactCalculator.test.ts`), contextual decision logic (`src/shared/decisionEngine.test.ts`), validation/sanitization/AI output normalization/single-flight caching/rate-limiting (`server/securityAndEfficiency.test.ts`), and live Express HTTP integration including `415`/`413`/security headers (`server/api.integration.test.ts`).
+- **Accessibility & Diverse Environments (WCAG 2.1 AA)**:
+  - Skip-to-main-content link, semantic landmarks (`<header>`, `<nav>`, `<aside>`, `<main>`), modal focus trapping (`Tab`/`Shift+Tab`) with focus return on close, Escape-key drawer/modal dismissal, `aria-expanded`/`aria-controls` disclosures, polite `aria-live` status announcements, visible `:focus-visible` outlines, `prefers-reduced-motion` support, tabular numerals, non-color-only severity indicators, adaptive advisor reading styles, and an offline connectivity banner confirming calculators/checklists work without network access.
+- **Edge-Case Resilience**:
+  - Automatic US EPA 2024 PM2.5-to-AQI fallback if an upstream telemetry feed omits `us_aqi` while returning `pm2_5`.
+  - Severity-calibrated GenAI prompts (proactive prevention on clean-air days `AQI ≤ 50`, emergency indoor sealing on severe days `AQI ≥ 200`) plus deterministic post-generation normalization (`normalizeActionPlan`) enforcing unique IDs and realistic engineering bounds.
 
 ---
 
@@ -110,4 +114,12 @@ npm test
 
 # Build for production
 npm run build
+
+# Run full verification pipeline (lint + test + build)
+npm run check
 ```
+
+### Pre-Submission Checklist
+- Repository is **public**, contains a **single branch** (`main`), and stays well under **10 MB** (`.gitignore` excludes `node_modules/`, `dist/`, and `.env`).
+- `npm run check` (`lint`, `test`, `build`) exits with code `0`.
+- Live `/api/health` and `/api/air-quality` endpoints verified on deployment.

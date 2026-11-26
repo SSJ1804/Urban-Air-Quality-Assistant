@@ -72,8 +72,27 @@ export function createApp() {
   // Security headers (omitting X-Frame-Options so AI Studio preview iframe works seamlessly)
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Download-Options', 'noopen');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    if (isProduction) {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self';"
+      );
+    }
+    next();
+  });
+
+  // Require application/json on mutating /api/* POST requests to block form-based CSRF payloads
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'POST' && !req.is('application/json')) {
+      res.status(415).json({
+        error: 'Content-Type must be application/json.',
+      });
+      return;
+    }
     next();
   });
 
@@ -94,6 +113,7 @@ export function createApp() {
   app.use('/api', generalApiLimiter.middleware);
 
   app.get('/api/health', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       status: 'ok',
       timestamp: new Date().toISOString(),
@@ -110,17 +130,13 @@ export function createApp() {
     }
 
     const normalizedCity = parsed.data.city.toLowerCase();
-    const cached = airQualityCache.get(normalizedCity);
-    if (cached) {
-      res.setHeader('X-Cache', 'HIT');
-      res.json(cached);
-      return;
-    }
 
     try {
-      const snapshot = await fetchLiveAirQuality(parsed.data.city);
-      airQualityCache.set(normalizedCity, snapshot);
-      res.setHeader('X-Cache', 'MISS');
+      const { value: snapshot, cached } = await airQualityCache.getOrLoad(normalizedCity, () =>
+        fetchLiveAirQuality(parsed.data.city)
+      );
+      res.setHeader('X-Cache', cached ? 'HIT' : 'MISS');
+      res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=60');
       res.json(snapshot);
     } catch (error) {
       const safeErr = getSafeErrorMessage(
@@ -150,20 +166,15 @@ export function createApp() {
       aqiBand: airQuality ? Math.round(airQuality.usAqi / 25) : null,
     });
 
-    if (!forceRefresh) {
-      const cached = planCache.get(cacheKey);
-      if (cached) {
-        res.setHeader('X-Cache', 'HIT');
-        res.json({ ...cached, cached: true });
-        return;
-      }
-    }
-
     try {
-      const plan = await generatePersonalizedPlan(profile, airQuality);
-      planCache.set(cacheKey, plan);
-      res.setHeader('X-Cache', 'MISS');
-      res.json({ ...plan, cached: false });
+      const { value: plan, cached } = await planCache.getOrLoad(
+        cacheKey,
+        () => generatePersonalizedPlan(profile, airQuality),
+        { forceRefresh }
+      );
+      res.setHeader('X-Cache', cached ? 'HIT' : 'MISS');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.json({ ...plan, cached });
     } catch (error) {
       const safeErr = getSafeErrorMessage(
         error,
@@ -188,20 +199,15 @@ export function createApp() {
       sensitivities: [...sensitivities].sort(),
     });
 
-    if (!forceRefresh) {
-      const cached = briefCache.get(cacheKey);
-      if (cached) {
-        res.setHeader('X-Cache', 'HIT');
-        res.json({ ...cached, cached: true });
-        return;
-      }
-    }
-
     try {
-      const brief = await generateSmogBrief(city, sensitivities, airQuality);
-      briefCache.set(cacheKey, brief);
-      res.setHeader('X-Cache', 'MISS');
-      res.json({ ...brief, cached: false });
+      const { value: brief, cached } = await briefCache.getOrLoad(
+        cacheKey,
+        () => generateSmogBrief(city, sensitivities, airQuality),
+        { forceRefresh }
+      );
+      res.setHeader('X-Cache', cached ? 'HIT' : 'MISS');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.json({ ...brief, cached });
     } catch (error) {
       const safeErr = getSafeErrorMessage(
         error,
@@ -221,8 +227,15 @@ export function createApp() {
     }
 
     try {
-      const { profile, airQuality, history, message } = parsed.data;
-      const result = await sendAssistantMessage(profile, airQuality, history, message);
+      const { profile, airQuality, history, message, responseStyle } = parsed.data;
+      const result = await sendAssistantMessage(
+        profile,
+        airQuality,
+        history,
+        message,
+        responseStyle
+      );
+      res.setHeader('Cache-Control', 'no-store');
       res.json(result);
     } catch (error) {
       const safeErr = getSafeErrorMessage(
@@ -268,7 +281,7 @@ async function startServer() {
 
   if (isProduction) {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(distDir, { maxAge: '1h', index: false }));
     app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
@@ -291,9 +304,17 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`ClearWinter server running on http://0.0.0.0:${PORT}`);
   });
+
+  const shutdown = () => {
+    httpServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 // Only bind port when run directly (allows importing createApp in tests cleanly)
