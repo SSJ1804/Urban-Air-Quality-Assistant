@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle, Check, Copy, ExternalLink, Send, Trash2 } from 'lucide-react';
-import type {
-  AdvisorResponseStyle,
-  AirQualitySnapshot,
-  ChatTurn,
-  FamilyProfile,
-} from '../shared/types';
+import type { AirQualitySnapshot, ChatTurn, FamilyProfile } from '../shared/types';
 import { isSafeHttpUrl } from '../shared/impactCalculator';
 
 interface AssistantViewProps {
@@ -14,17 +9,9 @@ interface AssistantViewProps {
   messages: ChatTurn[];
   sending: boolean;
   error: string | null;
-  responseStyle: AdvisorResponseStyle;
-  onChangeResponseStyle: (style: AdvisorResponseStyle) => void;
   onSend: (text: string) => void;
   onClear: () => void;
 }
-
-const RESPONSE_STYLE_OPTIONS: Array<{ id: AdvisorResponseStyle; label: string }> = [
-  { id: 'family_simple', label: 'Simple Family Guide' },
-  { id: 'detailed', label: 'Detailed Science' },
-  { id: 'community_notice', label: 'Community Notice' },
-];
 
 function renderSafeMessageLines(text: string) {
   const blocks = text.split(/\n{2,}/).filter((b) => b.trim().length > 0);
@@ -57,8 +44,6 @@ export function AssistantView({
   messages,
   sending,
   error,
-  responseStyle,
-  onChangeResponseStyle,
   onSend,
   onClear,
 }: AssistantViewProps) {
@@ -112,40 +97,16 @@ export function AssistantView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div
-            role="group"
-            aria-label="Advisor reading style and format"
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1"
+        {messages.length > 0 && (
+          <button
+            type="button"
+            onClick={onClear}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
           >
-            {RESPONSE_STYLE_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={responseStyle === opt.id}
-                onClick={() => onChangeResponseStyle(opt.id)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  responseStyle === opt.id
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={onClear}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Clear thread
-            </button>
-          )}
-        </div>
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Clear thread
+          </button>
+        )}
       </div>
 
       {/* Transcript */}

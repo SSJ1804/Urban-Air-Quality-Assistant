@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { MapPin, SlidersHorizontal, X } from 'lucide-react';
 import type {
   BudgetTier,
@@ -33,9 +33,6 @@ const SENSITIVITY_OPTIONS: Array<{ id: HouseholdSensitivity; label: string }> = 
   { id: 'outdoor_workers', label: 'Outdoor commuters or workers' },
 ];
 
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 export function ProfileConfigModal({
   open,
   profile,
@@ -44,43 +41,16 @@ export function ProfileConfigModal({
 }: ProfileConfigModalProps) {
   const [draft, setDraft] = useState<FamilyProfile>(profile);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  const cityInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    cityInputRef.current?.focus();
-
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
-        return;
-      }
-
-      if (event.key === 'Tab' && dialogRef.current) {
-        const focusable = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        );
-        if (focusable.length === 0) return;
-
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      previouslyFocused?.focus?.();
-    };
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
   if (!open) return null;
@@ -116,10 +86,7 @@ export function ProfileConfigModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        ref={dialogRef}
-        className="flex h-full w-full max-w-lg flex-col bg-white shadow-xl"
-      >
+      <div className="flex h-full w-full max-w-lg flex-col bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
             <SlidersHorizontal className="h-5 w-5 text-teal-700" aria-hidden="true" />
@@ -151,7 +118,6 @@ export function ProfileConfigModal({
                 aria-hidden="true"
               />
               <input
-                ref={cityInputRef}
                 id="profile-city"
                 type="text"
                 value={draft.city}

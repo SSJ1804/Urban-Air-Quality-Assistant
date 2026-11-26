@@ -131,8 +131,6 @@ export interface SmogBriefResponse {
   cached?: boolean;
 }
 
-export type AdvisorResponseStyle = 'family_simple' | 'detailed' | 'community_notice';
-
 export interface ChatTurn {
   role: 'user' | 'model';
   text: string;

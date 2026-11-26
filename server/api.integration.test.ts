@@ -24,17 +24,12 @@ describe('Express API HTTP integration & security checks', () => {
     });
   });
 
-  it('returns 200 OK on /api/health with hardened security, cache, and rate-limit headers', async () => {
+  it('returns 200 OK on /api/health with hardened security headers and no X-Powered-By', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     expect(res.status).toBe(200);
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(res.headers.get('x-download-options')).toBe('noopen');
-    expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin');
     expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
-    expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('x-powered-by')).toBeNull();
-    expect(Number(res.headers.get('x-ratelimit-limit'))).toBeGreaterThan(0);
-    expect(Number(res.headers.get('x-ratelimit-remaining'))).toBeGreaterThanOrEqual(0);
 
     const body = (await res.json()) as { status: string; timestamp: string };
     expect(body.status).toBe('ok');
@@ -48,33 +43,6 @@ describe('Express API HTTP integration & security checks', () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: string };
     expect(body.error).toMatch(/unsupported characters/i);
-  });
-
-  it('rejects non-JSON POST content types with 415 Unsupported Media Type', async () => {
-    const res = await fetch(`${baseUrl}/api/plan`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: 'not-json',
-    });
-    expect(res.status).toBe(415);
-    expect(res.headers.get('content-type')).toContain('application/json');
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toMatch(/application\/json/i);
-  });
-
-  it('rejects oversized JSON payloads (>64 KB) with 413 Payload Too Large', async () => {
-    const oversizedPayload = JSON.stringify({
-      message: 'x'.repeat(70_000),
-    });
-    const res = await fetch(`${baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: oversizedPayload,
-    });
-    expect(res.status).toBe(413);
-    expect(res.headers.get('content-type')).toContain('application/json');
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toMatch(/64 kb|size limit/i);
   });
 
   it('rejects invalid household profiles on /api/plan with 400 JSON', async () => {

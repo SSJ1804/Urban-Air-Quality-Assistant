@@ -11,8 +11,8 @@ export interface RateCheckResult {
 }
 
 /**
- * In-memory sliding-window per-IP rate limiter with bounded bucket storage
- * and standard X-RateLimit-* response headers.
+ * Lightweight in-memory sliding-window per-IP rate limiter to prevent abuse
+ * of external telemetry and GenAI endpoints.
  */
 export function createRateLimiter(options: {
   windowMs: number;
@@ -25,15 +25,6 @@ export function createRateLimiter(options: {
     maxRequests,
     message = 'Too many requests. Please wait a moment and try again.',
   } = options;
-
-  function pruneStaleBuckets(now: number): void {
-    const cutoff = now - windowMs;
-    for (const [key, bucket] of buckets.entries()) {
-      if (bucket.timestamps.length === 0 || bucket.timestamps[bucket.timestamps.length - 1] <= cutoff) {
-        buckets.delete(key);
-      }
-    }
-  }
 
   function checkAndRecord(key: string, now = Date.now()): RateCheckResult {
     const cutoff = now - windowMs;
@@ -51,12 +42,9 @@ export function createRateLimiter(options: {
     buckets.set(key, bucket);
 
     if (buckets.size > 2000) {
-      pruneStaleBuckets(now);
-      if (buckets.size > 2000) {
-        const firstKey = buckets.keys().next().value;
-        if (firstKey !== undefined) {
-          buckets.delete(firstKey);
-        }
+      const firstKey = buckets.keys().next().value;
+      if (firstKey !== undefined) {
+        buckets.delete(firstKey);
       }
     }
 
@@ -70,9 +58,6 @@ export function createRateLimiter(options: {
   const middleware = (req: Request, res: Response, next: NextFunction) => {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const result = checkAndRecord(ip);
-    res.setHeader('X-RateLimit-Limit', String(maxRequests));
-    res.setHeader('X-RateLimit-Remaining', String(result.remaining));
-
     if (!result.allowed) {
       res.setHeader('Retry-After', String(result.retryAfterSec));
       res.status(429).json({
@@ -84,5 +69,5 @@ export function createRateLimiter(options: {
     next();
   };
 
-  return { middleware, checkAndRecord, pruneStaleBuckets };
+  return { middleware, checkAndRecord };
 }

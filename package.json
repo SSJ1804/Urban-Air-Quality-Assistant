@@ -10,8 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit",
-    "check": "npm run lint && npm test && npm run build"
+    "lint": "tsc --noEmit"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

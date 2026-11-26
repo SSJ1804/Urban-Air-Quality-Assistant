@@ -103,7 +103,6 @@ export async function sendAssistantMessageApi(
   airQuality: AirQualitySnapshot | null,
   history: ChatTurn[],
   message: string,
-  responseStyle: 'family_simple' | 'detailed' | 'community_notice' = 'family_simple',
   signal?: AbortSignal
 ): Promise<{ reply: string; sources: GroundingSource[] }> {
   const res = await fetch('/api/chat', {
@@ -112,7 +111,6 @@ export async function sendAssistantMessageApi(
     body: JSON.stringify({
       profile,
       airQuality: summarizeAirQuality(airQuality),
-      responseStyle,
       history: history.slice(-12).map((turn) => ({
         role: turn.role,
         text: turn.text,

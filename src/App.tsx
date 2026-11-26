@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CalendarCheck2,
   Home,
@@ -7,27 +7,54 @@ import {
   Menu,
   MessageSquare,
   SlidersHorizontal,
-  WifiOff,
   Wind,
   X,
 } from 'lucide-react';
-import { useClearWinterWorkspace } from './hooks/useClearWinterWorkspace';
+import type {
+  ActionPlanResponse,
+  AirQualitySnapshot,
+  ChatTurn,
+  FamilyProfile,
+  SmogBriefResponse,
+} from './shared/types';
+import {
+  fetchAirQualityApi,
+  fetchSmogBriefApi,
+  generatePlanApi,
+  sendAssistantMessageApi,
+} from './lib/api';
 import { ProfileConfigModal } from './components/ProfileConfigModal';
 import { RoutineView } from './components/RoutineView';
-
-const IndoorHacksView = lazy(() =>
-  import('./components/IndoorHacksView').then((m) => ({ default: m.IndoorHacksView }))
-);
-const ImpactExplorerView = lazy(() =>
-  import('./components/ImpactExplorerView').then((m) => ({
-    default: m.ImpactExplorerView,
-  }))
-);
-const AssistantView = lazy(() =>
-  import('./components/AssistantView').then((m) => ({ default: m.AssistantView }))
-);
+import { IndoorHacksView } from './components/IndoorHacksView';
+import { ImpactExplorerView } from './components/ImpactExplorerView';
+import { AssistantView } from './components/AssistantView';
 
 type ActiveTab = 'overview' | 'indoor' | 'impact' | 'assistant';
+
+const DEFAULT_PROFILE: FamilyProfile = {
+  city: 'New Delhi',
+  householdSize: 4,
+  sensitivities: ['children', 'respiratory'],
+  commuteMode: 'petrol_car',
+  heatingFuel: 'natural_gas',
+  homeType: 'apartment',
+  budgetTier: 'moderate',
+  communityRole: 'parent_school',
+};
+
+const STORAGE_PROFILE_KEY = 'clearwinter_profile_v1';
+const STORAGE_ROUTINES_KEY = 'clearwinter_routines_v1';
+const STORAGE_HACKS_KEY = 'clearwinter_hacks_v1';
+
+function loadStoredJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
 
 const NAV_ITEMS: Array<{
   id: ActiveTab;
@@ -61,67 +88,246 @@ const NAV_ITEMS: Array<{
   },
 ];
 
-function TabLoadingFallback() {
-  return (
-    <div
-      className="space-y-6"
-      role="status"
-      aria-live="polite"
-      aria-label="Loading workspace view"
-    >
-      <div className="h-28 animate-pulse rounded-xl border border-slate-200 bg-white" />
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="h-56 animate-pulse rounded-xl border border-slate-200 bg-white" />
-        <div className="h-56 animate-pulse rounded-xl border border-slate-200 bg-white" />
-      </div>
-    </div>
-  );
-}
-
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
 
-  const {
-    isOnline,
-    profile,
-    updateProfile,
-    completedRoutineIds,
-    toggleRoutine,
-    completedHackIds,
-    toggleHack,
-    airQuality,
-    aqLoading,
-    aqError,
-    reloadWorkspace,
-    plan,
-    planLoading,
-    planError,
-    refreshPlan,
-    brief,
-    briefLoading,
-    briefError,
-    refreshBrief,
-    chatMessages,
-    chatSending,
-    chatError,
-    responseStyle,
-    setResponseStyle,
-    sendMessage,
-    clearChat,
-  } = useClearWinterWorkspace();
+  const [profile, setProfile] = useState<FamilyProfile>(() =>
+    loadStoredJson<FamilyProfile>(STORAGE_PROFILE_KEY, DEFAULT_PROFILE)
+  );
+  const [completedRoutineIds, setCompletedRoutineIds] = useState<string[]>(() =>
+    loadStoredJson<string[]>(STORAGE_ROUTINES_KEY, [])
+  );
+  const [completedHackIds, setCompletedHackIds] = useState<string[]>(() =>
+    loadStoredJson<string[]>(STORAGE_HACKS_KEY, [])
+  );
+
+  const [airQuality, setAirQuality] = useState<AirQualitySnapshot | null>(null);
+  const [aqLoading, setAqLoading] = useState(false);
+  const [aqError, setAqError] = useState<string | null>(null);
+
+  const [plan, setPlan] = useState<ActionPlanResponse | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
+
+  const [brief, setBrief] = useState<SmogBriefResponse | null>(null);
+  const [briefLoading, setBriefLoading] = useState(false);
+  const [briefError, setBriefError] = useState<string | null>(null);
+
+  const [chatMessages, setChatMessages] = useState<ChatTurn[]>([]);
+  const [chatSending, setChatSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (!mobileNavOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMobileNavOpen(false);
+    try {
+      window.localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(profile));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [profile]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_ROUTINES_KEY,
+        JSON.stringify(completedRoutineIds)
+      );
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [completedRoutineIds]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_HACKS_KEY, JSON.stringify(completedHackIds));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [completedHackIds]);
+
+  const loadWorkspaceData = useCallback(
+    async (targetProfile: FamilyProfile, forceRefresh = false) => {
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+
+      setAqLoading(true);
+      setAqError(null);
+      setPlanLoading(true);
+      setPlanError(null);
+      setBriefLoading(true);
+      setBriefError(null);
+
+      let latestAq: AirQualitySnapshot | null = null;
+      try {
+        latestAq = await fetchAirQualityApi(targetProfile.city, controller.signal);
+        if (!controller.signal.aborted) {
+          setAirQuality(latestAq);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setAqError(
+            err instanceof Error
+              ? err.message
+              : 'Could not retrieve live air quality data.'
+          );
+          setAirQuality(null);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setAqLoading(false);
+        }
       }
+
+      if (controller.signal.aborted) return;
+
+      // Launch structured plan and grounded local brief concurrently using live AQI context
+      const planPromise = generatePlanApi(
+        targetProfile,
+        latestAq,
+        forceRefresh,
+        controller.signal
+      )
+        .then((result) => {
+          if (!controller.signal.aborted) {
+            setPlan(result);
+          }
+        })
+        .catch((err) => {
+          if (!controller.signal.aborted) {
+            setPlanError(
+              err instanceof Error
+                ? err.message
+                : 'Unable to generate your tailored plan.'
+            );
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setPlanLoading(false);
+          }
+        });
+
+      const briefPromise = fetchSmogBriefApi(
+        targetProfile,
+        latestAq,
+        forceRefresh,
+        controller.signal
+      )
+        .then((result) => {
+          if (!controller.signal.aborted) {
+            setBrief(result);
+          }
+        })
+        .catch((err) => {
+          if (!controller.signal.aborted) {
+            setBriefError(
+              err instanceof Error
+                ? err.message
+                : 'Unable to fetch the web-grounded smog briefing.'
+            );
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setBriefLoading(false);
+          }
+        });
+
+      await Promise.allSettled([planPromise, briefPromise]);
+    },
+    []
+  );
+
+  useEffect(() => {
+    void loadWorkspaceData(profile, false);
+    return () => {
+      loadAbortRef.current?.abort();
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mobileNavOpen]);
+  }, [profile, loadWorkspaceData]);
+
+  const handleRefreshPlan = async () => {
+    setPlanLoading(true);
+    setPlanError(null);
+    try {
+      const nextPlan = await generatePlanApi(profile, airQuality, true);
+      setPlan(nextPlan);
+    } catch (err) {
+      setPlanError(
+        err instanceof Error ? err.message : 'Unable to regenerate your tailored plan.'
+      );
+    } finally {
+      setPlanLoading(false);
+    }
+  };
+
+  const handleRefreshBrief = async () => {
+    setBriefLoading(true);
+    setBriefError(null);
+    try {
+      const nextBrief = await fetchSmogBriefApi(profile, airQuality, true);
+      setBrief(nextBrief);
+    } catch (err) {
+      setBriefError(
+        err instanceof Error ? err.message : 'Unable to refresh local smog briefing.'
+      );
+    } finally {
+      setBriefLoading(false);
+    }
+  };
+
+  const handleSendMessage = async (text: string) => {
+    const userTurn: ChatTurn = {
+      role: 'user',
+      text,
+      timestamp: new Date().toISOString(),
+    };
+    const nextHistory = [...chatMessages, userTurn];
+    setChatMessages(nextHistory);
+    setChatSending(true);
+    setChatError(null);
+
+    try {
+      const response = await sendAssistantMessageApi(
+        profile,
+        airQuality,
+        chatMessages,
+        text
+      );
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          role: 'model',
+          text: response.reply,
+          sources: response.sources,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } catch (err) {
+      setChatError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to reach the advisor right now.'
+      );
+    } finally {
+      setChatSending(false);
+    }
+  };
+
+  const toggleRoutine = (id: string) => {
+    setCompletedRoutineIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleHack = (id: string) => {
+    setCompletedHackIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const activeNavMeta = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0];
 
@@ -139,10 +345,6 @@ export default function App() {
         Skip to main content
       </a>
 
-      <div role="status" aria-live="polite" className="sr-only">
-        {`Active section: ${activeNavMeta.breadcrumb}`}
-      </div>
-
       <div className="flex min-h-screen">
         {/* Desktop Sidebar Navigation (260px) */}
         <aside
@@ -156,7 +358,7 @@ export default function App() {
             </span>
           </div>
 
-          <nav className="flex-1 space-y-1 px-3 py-5" aria-label="Workspace views">
+          <nav className="flex-1 space-y-1 px-3 py-5">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -196,8 +398,7 @@ export default function App() {
                 {profile.homeType.replace(/_/g, ' ')}
               </p>
               <p className="truncate">
-                {profile.commuteMode.replace(/_/g, ' ')} ·{' '}
-                {profile.heatingFuel.replace(/_/g, ' ')}
+                {profile.commuteMode.replace(/_/g, ' ')} · {profile.heatingFuel.replace(/_/g, ' ')}
               </p>
             </div>
             <button
@@ -214,7 +415,6 @@ export default function App() {
         {/* Mobile Drawer Navigation */}
         {mobileNavOpen && (
           <div
-            id="mobile-nav-drawer"
             className="fixed inset-0 z-40 flex lg:hidden"
             role="dialog"
             aria-modal="true"
@@ -239,7 +439,7 @@ export default function App() {
                   <X className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
-              <nav className="flex-1 space-y-1 p-3" aria-label="Mobile workspace views">
+              <nav className="flex-1 space-y-1 p-3">
                 {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
@@ -274,8 +474,6 @@ export default function App() {
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
                 aria-label="Open navigation menu"
-                aria-expanded={mobileNavOpen}
-                aria-controls="mobile-nav-drawer"
                 className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
               >
                 <Menu className="h-5 w-5" aria-hidden="true" />
@@ -305,24 +503,6 @@ export default function App() {
             </div>
           </header>
 
-          {/* Offline Connectivity Banner */}
-          {!isOnline && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 sm:px-8"
-            >
-              <div className="mx-auto flex max-w-6xl items-center gap-2">
-                <WifiOff className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-                <span>
-                  You appear to be offline. Saved household profile, checklists, CADR room
-                  sizing, and the community impact simulator remain available; live AQI and AI
-                  updates will resume once reconnected.
-                </span>
-              </div>
-            </div>
-          )}
-
           {/* Main Scrollable Viewport */}
           <main
             id="main-content"
@@ -334,23 +514,21 @@ export default function App() {
                 airQuality={airQuality}
                 aqLoading={aqLoading}
                 aqError={aqError}
-                onRetryAq={reloadWorkspace}
+                onRetryAq={() => void loadWorkspaceData(profile, false)}
                 plan={plan}
                 planLoading={planLoading}
                 planError={planError}
-                onRefreshPlan={() => void refreshPlan()}
+                onRefreshPlan={() => void handleRefreshPlan()}
                 brief={brief}
                 briefLoading={briefLoading}
                 briefError={briefError}
-                onRefreshBrief={() => void refreshBrief()}
+                onRefreshBrief={() => void handleRefreshBrief()}
                 completedRoutineIds={completedRoutineIds}
                 onToggleRoutine={toggleRoutine}
                 onDecisionAction={(decision) => {
                   setActiveTab(decision.targetTab);
                   if (decision.targetTab === 'assistant' && decision.assistantPrompt) {
-                    const preferredStyle =
-                      decision.id === 'community' ? 'community_notice' : undefined;
-                    void sendMessage(decision.assistantPrompt, preferredStyle);
+                    void handleSendMessage(decision.assistantPrompt);
                   }
                 }}
                 onEditProfile={() => setProfileModalOpen(true)}
@@ -358,37 +536,32 @@ export default function App() {
             )}
 
             {activeTab === 'indoor' && (
-              <Suspense fallback={<TabLoadingFallback />}>
-                <IndoorHacksView
-                  plan={plan}
-                  planLoading={planLoading}
-                  onRefreshPlan={() => void refreshPlan()}
-                  completedHackIds={completedHackIds}
-                  onToggleHack={toggleHack}
-                />
-              </Suspense>
+              <IndoorHacksView
+                plan={plan}
+                planLoading={planLoading}
+                onRefreshPlan={() => void handleRefreshPlan()}
+                completedHackIds={completedHackIds}
+                onToggleHack={toggleHack}
+              />
             )}
 
             {activeTab === 'impact' && (
-              <Suspense fallback={<TabLoadingFallback />}>
-                <ImpactExplorerView plan={plan} planLoading={planLoading} />
-              </Suspense>
+              <ImpactExplorerView plan={plan} planLoading={planLoading} />
             )}
 
             {activeTab === 'assistant' && (
-              <Suspense fallback={<TabLoadingFallback />}>
-                <AssistantView
-                  profile={profile}
-                  airQuality={airQuality}
-                  messages={chatMessages}
-                  sending={chatSending}
-                  error={chatError}
-                  responseStyle={responseStyle}
-                  onChangeResponseStyle={setResponseStyle}
-                  onSend={(text) => void sendMessage(text)}
-                  onClear={clearChat}
-                />
-              </Suspense>
+              <AssistantView
+                profile={profile}
+                airQuality={airQuality}
+                messages={chatMessages}
+                sending={chatSending}
+                error={chatError}
+                onSend={(text) => void handleSendMessage(text)}
+                onClear={() => {
+                  setChatMessages([]);
+                  setChatError(null);
+                }}
+              />
             )}
           </main>
 
@@ -398,8 +571,7 @@ export default function App() {
                 ClearWinter · Tailored winter smog protection &amp; low-emission living guidance
               </span>
               <span>
-                Live telemetry via Open-Meteo · Guidance is informational and not a substitute
-                for clinical care
+                Live telemetry via Open-Meteo · Guidance is informational and not a substitute for clinical care
               </span>
             </div>
           </footer>
@@ -411,7 +583,10 @@ export default function App() {
         open={profileModalOpen}
         profile={profile}
         onClose={() => setProfileModalOpen(false)}
-        onSave={updateProfile}
+        onSave={(nextProfile) => {
+          setProfile(nextProfile);
+          setChatMessages([]);
+        }}
       />
     </div>
   );
